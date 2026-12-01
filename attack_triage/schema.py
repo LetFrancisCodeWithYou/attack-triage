@@ -25,6 +25,7 @@ class TechniqueFinding(BaseModel):
     valid_id: bool = True
     grounded: bool = True
     remapped_from: str | None = None  # set when the model used a revoked ATT&CK ID
+    event_lines: list[int] = Field(default_factory=list)  # agent mode: cited log line numbers
 
 
 class TriageReport(BaseModel):

@@ -54,7 +54,7 @@ python -m attack_triage eval --set logs --modes bm25 [--no-hints]
 
 ```bash
 python -m attack_triage eval --set test --modes bm25,llm,rag --n 100
-python -m attack_triage eval --set logs --modes bm25,llm,rag
+python -m attack_triage eval --set logs --modes bm25,llm,rag,agent
 ```
 
 | Mode | n | Exact P | Exact R | Exact F1 (95% CI) | Parent F1 | Halluc. IDs | Ungrounded | Cost $ |
@@ -63,11 +63,19 @@ python -m attack_triage eval --set logs --modes bm25,llm,rag
 | llm (no retrieval) | 100 | | | | | | | |
 | rag | 100 | | | | | | | |
 
+Log set (n=14), including agent mode:
+
+| Mode | Exact F1 (95% CI) | Parent F1 | Halluc. IDs | Ungrounded | Uncited | Steps | Cost $ |
+|---|---|---|---|---|---|---|---|
+| rag | | | | | - | - | |
+| agent | | | | | | | |
+
 **What to look for when reading these numbers**
 
 * **llm vs rag, hallucinated-ID rate.** The model has seen ATT&CK in training, but an older release. Expect `llm` mode to emit revoked IDs (remapped by the guardrail and counted separately) and some IDs that do not exist; RAG should cut both.
 * **Exact vs parent F1.** A large gap means the model finds the right behaviour but picks the wrong sub-technique, which is the hardest part of ATT&CK mapping for humans too.
 * **Precision is a lower bound.** Labels are incomplete (MITRE tags one technique per sentence), so some "false positives" are real techniques present in the text. Reading 20 false positives by hand and counting how many are defensible gives a corrected precision estimate, and is worth doing before quoting precision in an interview.
+* **agent vs rag on logs.** The agent can read events the aggregated summary dropped or merged, and confirm a technique's definition before using it, so it should beat RAG on sub-technique precision. It costs more (several model turns per scenario), so compare F1 per dollar, not F1 alone. `Uncited` counts findings whose cited log lines do not contain the quoted evidence. The benign scenario (`14_benign_admin_day`) should produce no findings in either mode.
 * **RAG ceiling.** RAG recall cannot easily exceed the retrieval Recall@25 (0.87) unless the model adds IDs outside the candidate list.
 
 ## 4. Prompt-injection check

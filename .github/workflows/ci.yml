@@ -24,6 +24,8 @@ jobs:
         run: python -c "from attack_triage import attack_data; attack_data.download()"
       - name: Unit tests
         run: python -m pytest -q
+      - name: Agent loop smoke test (scripted backend, no API key needed)
+        run: python -m attack_triage eval --set logs --modes agent --dry-run --quiet --out /tmp/agent-smoke
       - name: Retrieval-only eval (no API key needed)
         run: |
           python -m attack_triage eval --set logs --modes bm25 --quiet

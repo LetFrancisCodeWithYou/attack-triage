@@ -66,6 +66,9 @@ class Record:
     hallucinated: int = 0
     ungrounded: int = 0
     n_findings: int = 0
+    steps: int = 0  # agent mode: model turns used
+    uncited: int = 0  # agent mode: findings whose cited log lines don't support them
+    trace: list = field(default_factory=list)  # agent mode: tool calls made
     error: str | None = None
 
 
@@ -85,6 +88,8 @@ class Summary:
     mean_input_tokens: float = 0.0
     mean_output_tokens: float = 0.0
     est_cost_usd_total: float = 0.0
+    mean_steps: float = 0.0  # agent mode only
+    uncited_rate: float = 0.0  # agent mode only
 
 
 def _micro(records: list[Record], level: str) -> Counts:
@@ -146,6 +151,8 @@ def summarise(records: list[Record], mode: str, backend: str, model: str = "") -
         mean_input_tokens=round(statistics.mean(r.input_tokens for r in ok), 1) if ok else 0.0,
         mean_output_tokens=round(statistics.mean(r.output_tokens for r in ok), 1) if ok else 0.0,
         est_cost_usd_total=round(cost, 4),
+        mean_steps=round(statistics.mean(r.steps for r in ok), 2) if ok and mode == "agent" else 0.0,
+        uncited_rate=round(sum(r.uncited for r in ok) / n_pred, 3) if n_pred and mode == "agent" else 0.0,
     )
 
 
@@ -157,7 +164,9 @@ def run_eval(triage: Triage, examples: list[Example], out_dir: Path | None = Non
             out = triage.run(ex.text)
             rec = Record(ex.id, ex.labels, out.report.predicted_ids, out.candidates, out.latency_s,
                          out.input_tokens, out.output_tokens, out.hallucinated_ids,
-                         out.ungrounded_evidence, len(out.report.techniques))
+                         out.ungrounded_evidence, len(out.report.techniques),
+                         steps=getattr(out, "steps", 0), uncited=getattr(out, "uncited", 0),
+                         trace=[asdict(t) for t in getattr(out, "trace", [])])
         except Exception as e:  # a refusal or API error counts as an empty prediction
             rec = Record(ex.id, ex.labels, [], [], 0.0, error=f"{type(e).__name__}: {e}")
         records.append(rec)
@@ -179,15 +188,16 @@ def run_eval(triage: Triage, examples: list[Example], out_dir: Path | None = Non
 
 def markdown_table(summaries: list[Summary]) -> str:
     head = ("| Mode | n | Exact P | Exact R | Exact F1 (95% CI) | Parent F1 | Recall@25 | "
-            "Halluc. IDs | Ungrounded | Errors | Latency s | Cost $ |\n"
-            "|---|---|---|---|---|---|---|---|---|---|---|---|")
+            "Halluc. IDs | Ungrounded | Uncited | Steps | Errors | Latency s | Cost $ |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     rows = []
+    agent = lambda v, f: format(v, f) if s.mode == "agent" else "-"  # noqa: E731
     for s in summaries:
         ci = f"{s.exact['f1']:.3f} ({s.exact_f1_ci95[0]:.2f}-{s.exact_f1_ci95[1]:.2f})"
         r25 = s.recall_at_k.get("@25", "-")
         rows.append(
             f"| {s.mode} | {s.n} | {s.exact['precision']:.3f} | {s.exact['recall']:.3f} | {ci} | "
             f"{s.parent['f1']:.3f} | {r25} | {s.hallucinated_id_rate:.3f} | "
-            f"{s.ungrounded_evidence_rate:.3f} | {s.errors} | {s.mean_latency_s:.2f} | {s.est_cost_usd_total:.2f} |"
+            f"{s.ungrounded_evidence_rate:.3f} | {agent(s.uncited_rate, '.3f')} | {agent(s.mean_steps, '.1f')} | {s.errors} | {s.mean_latency_s:.2f} | {s.est_cost_usd_total:.2f} |"
         )
     return "\n".join([head, *rows])
