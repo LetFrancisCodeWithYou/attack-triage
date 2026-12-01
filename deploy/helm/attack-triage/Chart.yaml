@@ -1,0 +1,6 @@
+apiVersion: v2
+name: attack-triage
+description: LLM-assisted MITRE ATT&CK triage of threat reports and security logs, as an HTTP service
+type: application
+version: 0.1.0
+appVersion: "1.0"

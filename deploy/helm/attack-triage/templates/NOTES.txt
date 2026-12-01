@@ -1,0 +1,10 @@
+attack-triage is running.
+
+  kubectl port-forward svc/{{ include "attack-triage.fullname" . }} 8000:{{ .Values.service.port }}
+  curl localhost:8000/readyz
+  curl -X POST localhost:8000/triage -H 'content-type: application/json' \
+       -d '{"text": "The actor dumped LSASS memory with comsvcs.dll MiniDump.", "mode": "bm25"}'
+{{- if not .Values.anthropic.existingSecret }}
+
+LLM modes are disabled: set anthropic.existingSecret to a Secret holding your API key.
+{{- end }}

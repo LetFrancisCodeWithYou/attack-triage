@@ -1,0 +1,48 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/letfranciscodewithyou/attack-triage
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+
+containerPort: 8000
+
+# LLM modes (llm, rag, agent) need an Anthropic API key. Create the secret yourself:
+#   kubectl create secret generic attack-triage-anthropic --from-literal=api-key=sk-ant-...
+# and set existingSecret to its name. Without it the service runs in bm25 (retrieval-only) mode
+# and LLM requests get a clear 503.
+anthropic:
+  existingSecret: ""
+  secretKey: api-key
+  model: claude-opus-5-5
+  effort: medium
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]

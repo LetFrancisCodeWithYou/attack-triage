@@ -32,6 +32,67 @@ jobs:
           python -m attack_triage eval --set test --modes bm25 --n 0 --quiet
           cat results/test/summary.md >> "$GITHUB_STEP_SUMMARY"
 
+  kubernetes:
+    name: Deploy to Kubernetes (kind) and smoke-test
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint and render the Helm chart
+        run: |
+          helm lint deploy/helm/attack-triage
+          helm template t deploy/helm/attack-triage --set autoscaling.enabled=true \
+            --set anthropic.existingSecret=s > /dev/null
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: attack-triage:ci
+          cache-from: type=gha
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: ci
+      - name: Load image into the cluster
+        run: kind load docker-image attack-triage:ci --name ci
+      - name: Install the chart
+        run: |
+          helm install triage deploy/helm/attack-triage \
+            --set image.repository=attack-triage --set image.tag=ci --set image.pullPolicy=Never \
+            --wait --timeout 5m
+          kubectl get pods -o wide
+      - name: Helm test (in-cluster triage request)
+        run: helm test triage --logs --timeout 3m
+      - name: Port-forward and call the API from outside the cluster
+        run: |
+          kubectl port-forward svc/triage-attack-triage 8000:80 &
+          for i in $(seq 1 30); do curl -sf localhost:8000/healthz && break; sleep 1; done
+          curl -sf localhost:8000/readyz
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8000/triage \
+            -H 'content-type: application/json' -d '{"text": "x", "mode": "rag"}')
+          test "$code" = 503   # no API key in CI: LLM modes must refuse cleanly
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl describe pods || true
+          kubectl logs -l app.kubernetes.io/name=attack-triage --tail=100 || true
+
+  terraform:
+    name: Validate AWS Terraform
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: fmt, init and validate (no AWS credentials needed)
+        working-directory: deploy/aws
+        run: |
+          terraform fmt -check -diff
+          terraform init -backend=false
+          terraform validate
+
   docker:
     name: Build, smoke-test and publish image
     needs: test
