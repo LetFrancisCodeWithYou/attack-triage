@@ -130,12 +130,27 @@ mkdir -p results && chmod a+w results
 docker compose run --rm triage eval --set logs --modes bm25,llm,rag
 ```
 
+## Run as a service (API, Kubernetes, AWS)
+
+`python -m attack_triage serve` starts a FastAPI service: `GET /healthz`, `GET /readyz`, and `POST /triage` with `{"text": ..., "logs": false, "mode": "bm25|llm|rag|agent"}`. Retrieval-only `bm25` needs no API key; LLM modes return a clear 503 until `ANTHROPIC_API_KEY` is set.
+
+```bash
+docker run --rm -p 8000:8000 ghcr.io/letfranciscodewithyou/attack-triage serve
+curl -X POST localhost:8000/triage -H 'content-type: application/json' \
+     -d '{"text": "The actor dumped LSASS memory with comsvcs.dll MiniDump.", "mode": "bm25"}'
+```
+
+* **Kubernetes:** a Helm chart in `deploy/helm/attack-triage` (Deployment with liveness/readiness/startup probes, non-root read-only container, resource limits, optional HPA, API key from an existing Secret, and a `helm test` that sends a real triage request). CI installs it on a throwaway kind cluster on every push and runs the test.
+* **AWS:** Terraform in `deploy/aws` runs the same image on ECS Fargate (CloudWatch logs, key in Secrets Manager, access limited to your IP). See [deploy/aws/README.md](deploy/aws/README.md); CI checks `terraform validate`, but applying it needs your own AWS account.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 1. **Test job:** installs dependencies, downloads ATT&CK, runs the unit tests, runs the agent loop end to end with the offline scripted backend, then runs the retrieval-only eval on the full test set and posts the metrics table to the run summary. A change that hurts retrieval shows up in the numbers, not just in pass/fail.
-2. **Docker job:** builds the image with layer caching, runs the test suite and a sample triage *inside* the container, and on `main` publishes `latest` and commit-SHA tags to `ghcr.io`.
+2. **Kubernetes job:** lints and renders the Helm chart, loads the freshly built image into a kind cluster, installs the chart, runs `helm test`, and checks from outside the cluster that LLM modes refuse cleanly without a key.
+3. **Terraform job:** `terraform fmt`, `init` and `validate` on the AWS deployment.
+4. **Docker job:** builds the image with layer caching, runs the test suite and a sample triage *inside* the container, and on `main` publishes `latest` and commit-SHA tags to `ghcr.io`.
 
 LLM evals are not run in CI because they cost money and need an API key; run them locally (above).
 

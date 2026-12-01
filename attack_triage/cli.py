@@ -155,6 +155,13 @@ def cmd_eval(args) -> None:
     print(f"\nPer-example records and summaries in {out_dir}/")
 
 
+def cmd_serve(args) -> None:
+    import uvicorn
+
+    from .api import create_app
+    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="info")
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="attack_triage", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -190,6 +197,11 @@ def main(argv=None) -> None:
     e.add_argument("--quiet", action="store_true")
     common(e)
     e.set_defaults(func=cmd_eval)
+
+    v = sub.add_parser("serve", help="run the HTTP API (FastAPI)")
+    v.add_argument("--host", default="0.0.0.0")
+    v.add_argument("--port", type=int, default=8000)
+    v.set_defaults(func=cmd_serve)
 
     args = p.parse_args(argv)
     args.func(args)

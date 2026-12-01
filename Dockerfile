@@ -1,6 +1,7 @@
 # Small runtime image for attack-triage.
 # Build:  docker build -t attack-triage .
 # Run:    docker run --rm -e ANTHROPIC_API_KEY attack-triage triage examples/sample_report.txt
+# API:    docker run --rm -p 8000:8000 attack-triage serve
 
 FROM python:3.12-slim AS base
 
@@ -28,5 +29,8 @@ RUN python -c "from attack_triage import attack_data; attack_data.download()"
 RUN useradd --create-home --uid 10001 triage && mkdir -p /app/results && chown -R triage /app/results
 USER triage
 
+# `serve` runs the HTTP API on 8000 (used by the Helm chart); any other
+# subcommand runs the CLI.
+EXPOSE 8000
 ENTRYPOINT ["python", "-m", "attack_triage"]
 CMD ["--help"]
