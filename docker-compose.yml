@@ -1,0 +1,13 @@
+# Convenience wrapper: `docker compose run --rm triage eval --set logs --modes bm25`
+# Results are written to ./results on the host.
+services:
+  triage:
+    build: .
+    image: attack-triage:latest
+    environment:
+      - ANTHROPIC_API_KEY
+      - TRIAGE_MODEL
+      - TRIAGE_EFFORT
+    volumes:
+      - ./results:/app/results
+      - ./examples:/app/examples:ro

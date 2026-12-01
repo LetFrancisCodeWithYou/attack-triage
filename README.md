@@ -1,5 +1,7 @@
 # attack-triage
 
+[![CI](https://github.com/LetFrancisCodeWithYou/attack-triage/actions/workflows/ci.yml/badge.svg)](https://github.com/LetFrancisCodeWithYou/attack-triage/actions/workflows/ci.yml)
+
 An LLM assistant that triages **threat reports and raw security logs** into **MITRE ATT&CK techniques**, with structured JSON output, evidence quotes, guardrails against hallucinated technique IDs, and an evaluation harness that measures every component separately.
 
 ```
@@ -67,6 +69,35 @@ python -m attack_triage eval --set logs --modes bm25,llm,rag          # log scen
 ```
 
 Options: `--model` (default `claude-opus-5-5`; `claude-haiku-5-5` is ~40x cheaper and makes a useful comparison), `--effort low|medium|high`, `--k` (number of retrieved candidates), and the ablation flags `--no-fuse`, `--no-expand`, `--no-hints`. `--dry-run` swaps in a fake LLM so the whole pipeline runs offline. Results go to `results/<set>/` (per-example JSONL and a `summary.md` table).
+
+## Run with Docker
+
+The image bakes in the ATT&CK knowledge base, runs as a non-root user, and is rebuilt and published to GitHub Container Registry by CI on every push to `main`.
+
+```bash
+docker pull ghcr.io/letfranciscodewithyou/attack-triage:latest      # or: docker build -t attack-triage .
+
+docker run --rm ghcr.io/letfranciscodewithyou/attack-triage triage examples/sample_report.txt --mode bm25
+docker run --rm -e ANTHROPIC_API_KEY ghcr.io/letfranciscodewithyou/attack-triage \
+    triage --logs examples/logs/08_lsass_dump_comsvcs.log
+
+# Triage your own file by mounting it
+docker run --rm -e ANTHROPIC_API_KEY -v "$PWD/incident.txt:/data/incident.txt:ro" \
+    ghcr.io/letfranciscodewithyou/attack-triage triage /data/incident.txt
+
+# Evals with results written back to ./results (docker-compose.yml)
+mkdir -p results && chmod a+w results
+docker compose run --rm triage eval --set logs --modes bm25,llm,rag
+```
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+1. **Test job:** installs dependencies, downloads ATT&CK, runs the unit tests, then runs the retrieval-only eval on the full test set and posts the metrics table to the run summary. A change that hurts retrieval shows up in the numbers, not just in pass/fail.
+2. **Docker job:** builds the image with layer caching, runs the test suite and a sample triage *inside* the container, and on `main` publishes `latest` and commit-SHA tags to `ghcr.io`.
+
+LLM evals are not run in CI because they cost money and need an API key; run them locally (above).
 
 ## Evaluation data
 
