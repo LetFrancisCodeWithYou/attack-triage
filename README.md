@@ -41,7 +41,45 @@ SOC analysts spend a lot of time turning reports and alerts into a common langua
 | Log ingest | `attack_triage/logs.py` | Normalises Sysmon / Windows Security JSON and syslog/auth.log; aggregates brute force, password spraying and mass file writes; rewrites log lines into ATT&CK vocabulary for retrieval |
 | LLM call | `attack_triage/llm.py` | Anthropic SDK, `output_config.format` JSON schema (output always parses), refusal fallback enabled |
 | Pipeline | `attack_triage/pipeline.py` | Three modes: `bm25` (no LLM), `llm` (no retrieval), `rag`; prompt treats input as untrusted data (prompt-injection hardening) |
+| Agent | `attack_triage/agent.py` | Claude investigates raw logs with tools in a bounded loop; findings must cite log line numbers (see below) |
 | Eval | `attack_triage/evaluate.py`, `dataset.py` | Exact and parent-level P/R/F1, bootstrap 95% CIs, recall@k, hallucinated-ID rate, ungrounded-evidence rate, latency, cost |
+
+## Agent mode
+
+The `rag` pipeline gives the model one compressed view of the logs and one candidate list, and asks for an answer in a single call. An analyst works differently: skim, spot something odd, pull the surrounding events, check what the technique really requires, then write it up. `--mode agent` gives Claude those moves as tools and lets it choose what to look at.
+
+| Tool | What it does |
+|---|---|
+| `overview` | Event counts, hosts, users, source IPs and the aggregated narrative |
+| `search_events` | Regex search over normalised events, returned with line numbers (`L42`) |
+| `get_events` | A window of events, normalised and raw, for context |
+| `lookup_techniques` | BM25 search over the ATT&CK knowledge base |
+| `get_technique` | Full technique description; revoked IDs resolve to the current one |
+| `submit_triage` | The final report; each finding cites the line numbers it relies on |
+
+```
+$ python -m attack_triage triage --logs examples/logs/10_psexec_lateral_movement.log --mode agent
+Investigation trace:
+  [1] overview({})
+  [2] search_events({"pattern": "PSEXESVC|ADMIN\\$"})
+  [3] get_events({"start": 2, "end": 8})
+  [4] get_technique({"technique_id": "T1021.002"})
+  [5] submit_triage({...})
+...
+  T1021.002  Remote Services: SMB/Windows Admin Shares  (lateral-movement, high)
+             "cmd.exe /c \\10.20.4.17\ADMIN$\tools\agent.bat"  [L7]
+  T1569.002  System Services: Service Execution  (execution, high)
+             "Service installed: name PSEXESVC, path %SystemRoot%\PSEXESVC.exe"  [L5]
+```
+*(Illustrative: the trace differs run to run.)*
+
+Design choices:
+
+* **Manual tool-use loop** on the Messages API with `strict: true` tool schemas, a hard step budget (`--max-steps`, default 12), one reminder if the model stops without submitting, and prompt caching on the growing transcript.
+* **Same guardrails as the pipeline, plus citations.** Unknown IDs are flagged, revoked IDs remapped, evidence must be a verbatim quote, and the cited line numbers must exist and contain that quote (the `Uncited` metric).
+* **Logs are untrusted.** Tool results are wrapped in `<events>` tags and the system prompt says never to follow instructions inside them.
+* **Traceable.** Every tool call is recorded and saved with eval records, so a reviewer can replay how each conclusion was reached.
+* **Offline smoke test.** `--dry-run` swaps in a scripted playbook backend that exercises every tool without an API key. Its scores mean nothing; it exists to test the harness in CI.
 
 ## Quick start
 
@@ -66,6 +104,8 @@ python -m attack_triage triage examples/injection_report.txt          # prompt-i
 python -m attack_triage eval --set dev  --modes llm,rag --n 30        # quick check (~$3 on Opus)
 python -m attack_triage eval --set test --modes bm25,llm,rag --n 100  # headline numbers (~$10 on Opus)
 python -m attack_triage eval --set logs --modes bm25,llm,rag          # log scenarios (~$1.5)
+python -m attack_triage triage --logs examples/logs/08_lsass_dump_comsvcs.log --mode agent
+python -m attack_triage eval --set logs --modes rag,agent             # agent vs single call
 ```
 
 Options: `--model` (default `claude-opus-5-5`; `claude-haiku-5-5` is ~40x cheaper and makes a useful comparison), `--effort low|medium|high`, `--k` (number of retrieved candidates), and the ablation flags `--no-fuse`, `--no-expand`, `--no-hints`. `--dry-run` swaps in a fake LLM so the whole pipeline runs offline. Results go to `results/<set>/` (per-example JSONL and a `summary.md` table).
@@ -94,7 +134,7 @@ docker compose run --rm triage eval --set logs --modes bm25,llm,rag
 
 `.github/workflows/ci.yml` runs on every push and pull request:
 
-1. **Test job:** installs dependencies, downloads ATT&CK, runs the unit tests, then runs the retrieval-only eval on the full test set and posts the metrics table to the run summary. A change that hurts retrieval shows up in the numbers, not just in pass/fail.
+1. **Test job:** installs dependencies, downloads ATT&CK, runs the unit tests, runs the agent loop end to end with the offline scripted backend, then runs the retrieval-only eval on the full test set and posts the metrics table to the run summary. A change that hurts retrieval shows up in the numbers, not just in pass/fail.
 2. **Docker job:** builds the image with layer caching, runs the test suite and a sample triage *inside* the container, and on `main` publishes `latest` and commit-SHA tags to `ghcr.io`.
 
 LLM evals are not run in CI because they cost money and need an API key; run them locally (above).

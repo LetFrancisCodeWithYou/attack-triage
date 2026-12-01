@@ -16,6 +16,7 @@ from pathlib import Path
 from . import attack_data, dataset
 from .evaluate import markdown_table, run_eval
 from .llm import DEFAULT_EFFORT, DEFAULT_MODEL, AnthropicBackend, FakeBackend
+from .agent import AnthropicAgentBackend, ScriptedAgentBackend, TriageAgent
 from .logs import summarise_logs
 from .pipeline import Triage
 
@@ -42,25 +43,53 @@ def cmd_setup(args) -> None:
     print(", ".join(f"{k}: {len(v)} examples" for k, v in splits.items()), f"-> {EVAL_DIR}")
 
 
-def load_log_examples() -> list[dataset.Example]:
+def load_log_examples(raw: bool = False) -> list[dataset.Example]:
+    """Labelled log scenarios. ``raw`` keeps the original logs (agent mode reads them itself)."""
     labels = json.loads((LOG_DIR / "labels.json").read_text())
-    return [
-        dataset.Example(id=name, text=summarise_logs((LOG_DIR / f"{name}.log").read_text()),
-                        labels=meta["labels"], actor="")
-        for name, meta in labels.items()
-    ]
+    out = []
+    for name, meta in labels.items():
+        text = (LOG_DIR / f"{name}.log").read_text()
+        out.append(dataset.Example(id=name, text=text if raw else summarise_logs(text),
+                                   labels=meta["labels"], actor=""))
+    return out
+
+
+def _agent(args, kb) -> TriageAgent:
+    backend = ScriptedAgentBackend() if args.dry_run else AnthropicAgentBackend(model=args.model,
+                                                                                effort=args.effort)
+    return TriageAgent(kb, backend, max_steps=args.max_steps)
+
+
+def _print_trace(out) -> None:
+    print("Investigation trace:")
+    for t in out.trace:
+        args = json.dumps(t.input, ensure_ascii=False)
+        args = args if len(args) <= 90 else args[:87] + "..."
+        print(f"  [{t.step}] {t.tool}({args}){'  ERROR' if t.error else ''}")
+    print()
 
 
 def cmd_triage(args) -> None:
     raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
-    text = summarise_logs(raw) if args.logs else raw
     kb = attack_data.load()
-    triage = Triage(kb, backend=_backend(args), mode=args.mode, k=args.k, log_mode=args.logs)
-    out = triage.run(text)
+    if args.mode == "agent":
+        if not args.logs:
+            sys.exit("--mode agent investigates raw logs: add --logs")
+        out = _agent(args, kb).run(raw)
+        if args.json:
+            print(json.dumps({"report": out.report.model_dump(), "steps": out.steps,
+                              "trace": [t.__dict__ for t in out.trace]}, indent=2))
+            return
+        _print_trace(out)
+        text = raw
+    else:
+        text = summarise_logs(raw) if args.logs else raw
+        triage = Triage(kb, backend=_backend(args), mode=args.mode, k=args.k, log_mode=args.logs)
+        out = triage.run(text)
     if args.json:
         print(out.report.model_dump_json(indent=2))
         return
-    if args.logs:
+    if args.logs and args.mode != "agent":
         print("Normalised log evidence:\n" + "\n".join("  " + l for l in text.splitlines()) + "\n")
     r = out.report
     print(f"Severity: {r.severity.upper()}\n\n{r.summary}\n")
@@ -75,30 +104,43 @@ def cmd_triage(args) -> None:
         flag = f"  [{'; '.join(flags)}]" if flags else ""
         print(f"  {f.technique_id:<10} {f.technique_name}  ({f.tactic}, {f.confidence}){flag}")
         if f.evidence:
-            print(f"             \"{f.evidence}\"")
+            where = f"  [L{', L'.join(map(str, f.event_lines))}]" if f.event_lines else ""
+            print(f"             \"{f.evidence}\"{where}")
     if r.recommended_actions:
         print("\nRecommended actions:")
         for a in r.recommended_actions:
             print(f"  - {a}")
-    print(f"\n({out.latency_s:.1f}s, {out.input_tokens} in / {out.output_tokens} out tokens)")
+    steps = f", {out.steps} steps" if args.mode == "agent" else ""
+    print(f"\n({out.latency_s:.1f}s{steps}, {out.input_tokens} in / {out.output_tokens} out tokens)")
 
 
 def cmd_eval(args) -> None:
+    modes = args.modes.split(",")
+    if "agent" in modes and args.set != "logs":
+        sys.exit("agent mode needs raw logs: use --set logs")
     if args.set == "logs":
         examples = load_log_examples()
+        raw_examples = load_log_examples(raw=True)
     else:
         path = EVAL_DIR / f"{args.set}.jsonl"
         if not path.exists():
             sys.exit(f"{path} missing - run `python -m attack_triage setup` first")
         examples = dataset.load_jsonl(path)
     examples = examples[: args.n] if args.n else examples
+    if args.set == "logs":
+        raw_examples = raw_examples[: args.n] if args.n else raw_examples
     kb = attack_data.load()
     suffix = ("-nofuse" if args.no_fuse else "") + ("-noexpand" if args.no_expand else "") + \
         ("-nohints" if args.no_hints else "")
     out_dir = Path(args.out) / f"{args.set}{suffix}"
     summaries = []
-    for mode in args.modes.split(","):
+    for mode in modes:
         args.mode = mode
+        if mode == "agent":
+            print(f"== agent on {len(raw_examples)} raw log scenarios ==")
+            summaries.append(run_eval(_agent(args, kb), raw_examples, out_dir=out_dir, model=args.model,
+                                      verbose=not args.quiet))
+            continue
         backend = None if mode == "bm25" else (FakeBackend() if args.dry_run else
                                                AnthropicBackend(model=args.model, effort=args.effort))
         triage = Triage(kb, backend=backend, mode=mode, k=args.k, fuse=not args.no_fuse,
@@ -126,11 +168,13 @@ def main(argv=None) -> None:
         sp.add_argument("--effort", default=DEFAULT_EFFORT, choices=["low", "medium", "high", "xhigh", "max"])
         sp.add_argument("--k", type=int, default=25, help="candidates retrieved for RAG")
         sp.add_argument("--dry-run", action="store_true", help="use a fake LLM (no API key needed)")
+        sp.add_argument("--max-steps", type=int, default=12, help="agent mode: model turns allowed")
 
     t = sub.add_parser("triage", help="triage a report or log file")
     t.add_argument("file", help="path, or - for stdin")
     t.add_argument("--logs", action="store_true", help="input is raw logs (Sysmon/Windows JSON, auth.log)")
-    t.add_argument("--mode", default="rag", choices=["bm25", "llm", "rag"])
+    t.add_argument("--mode", default="rag", choices=["bm25", "llm", "rag", "agent"],
+                   help="agent: Claude investigates the logs with tools (needs --logs)")
     t.add_argument("--json", action="store_true", help="print the raw structured output")
     common(t)
     t.set_defaults(func=cmd_triage)
