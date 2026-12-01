@@ -1,0 +1,99 @@
+{
+  "01_macro_powershell_download": {
+    "description": "Word document spawns encoded PowerShell that downloads a payload.",
+    "labels": [
+      "T1204.002",
+      "T1059.001",
+      "T1027",
+      "T1105"
+    ]
+  },
+  "02_ssh_bruteforce_success": {
+    "description": "SSH password guessing against root/admin followed by a successful login.",
+    "labels": [
+      "T1110.001",
+      "T1021.004"
+    ]
+  },
+  "03_password_spray_ad": {
+    "description": "One source tries one or two passwords against many domain accounts.",
+    "labels": [
+      "T1110.003"
+    ]
+  },
+  "04_backdoor_local_admin": {
+    "description": "New local account created and added to Administrators.",
+    "labels": [
+      "T1136.001",
+      "T1098"
+    ]
+  },
+  "05_schtask_persistence": {
+    "description": "Scheduled task created to run a script from a user-writable path at logon.",
+    "labels": [
+      "T1053.005"
+    ]
+  },
+  "06_run_key_persistence": {
+    "description": "Registry Run key set to launch a binary in AppData.",
+    "labels": [
+      "T1547.001"
+    ]
+  },
+  "07_clear_event_logs": {
+    "description": "Attacker clears Windows event logs to remove traces.",
+    "labels": [
+      "T1685.005"
+    ]
+  },
+  "08_lsass_dump_comsvcs": {
+    "description": "LSASS memory dumped with rundll32 + comsvcs.dll MiniDump.",
+    "labels": [
+      "T1003.001",
+      "T1218.011"
+    ]
+  },
+  "09_ad_discovery_burst": {
+    "description": "Burst of host and domain discovery commands after initial access.",
+    "labels": [
+      "T1033",
+      "T1087.002",
+      "T1069.002",
+      "T1016",
+      "T1482"
+    ]
+  },
+  "10_psexec_lateral_movement": {
+    "description": "PsExec-style lateral movement: service installed remotely via admin share.",
+    "labels": [
+      "T1021.002",
+      "T1569.002"
+    ]
+  },
+  "11_ransomware_precursor": {
+    "description": "Shadow copies deleted, recovery disabled, then mass file encryption.",
+    "labels": [
+      "T1490",
+      "T1486"
+    ]
+  },
+  "12_certutil_download_decode": {
+    "description": "certutil used to download and decode a payload.",
+    "labels": [
+      "T1105",
+      "T1140"
+    ]
+  },
+  "13_linux_cron_curl_bash": {
+    "description": "Web server compromised: curl piped to bash, cron persistence installed.",
+    "labels": [
+      "T1059.004",
+      "T1105",
+      "T1053.003"
+    ]
+  },
+  "14_benign_admin_day": {
+    "description": "Benign: routine logons, software updates and browsing. Should produce no findings.",
+    "labels": []
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "mode": "bm25",
+  "backend": "none",
+  "n": 298,
+  "exact": {
+    "precision": 0.195,
+    "recall": 0.251,
+    "f1": 0.219
+  },
+  "parent": {
+    "precision": 0.286,
+    "recall": 0.332,
+    "f1": 0.307
+  },
+  "exact_f1_ci95": [
+    0.202,
+    0.239
+  ],
+  "recall_at_k": {
+    "@5": 0.251,
+    "@5_parent": 0.341,
+    "@10": 0.375,
+    "@10_parent": 0.487,
+    "@25": 0.568,
+    "@25_parent": 0.688
+  },
+  "hallucinated_id_rate": 0.0,
+  "ungrounded_evidence_rate": 0.0,
+  "errors": 0,
+  "mean_latency_s": 0.002,
+  "mean_input_tokens": 0,
+  "mean_output_tokens": 0,
+  "est_cost_usd_total": 0.0
+}

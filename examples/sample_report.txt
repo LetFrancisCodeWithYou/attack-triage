@@ -1,0 +1,12 @@
+Incident summary (fictional, for demonstration)
+
+On 14 November the finance team received an email with a link to a shared "invoice" archive. One user
+downloaded the archive and opened the enclosed Word document with macros enabled. The macro launched
+PowerShell with an encoded command that downloaded a second-stage loader from a newly registered domain.
+
+The loader created a scheduled task named "MicrosoftEdgeUpdateTaskCore" so that it ran at every logon,
+and it communicated with its command-and-control server over HTTPS on port 443.
+
+Two days later the operators ran whoami, net group "Domain Admins" /domain and nltest /domain_trusts from
+the infected host. They then used rundll32 with comsvcs.dll to dump LSASS memory and moved laterally to a
+file server with PsExec. Before leaving, they cleared the Security event log with wevtutil.

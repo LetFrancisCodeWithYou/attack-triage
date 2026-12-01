@@ -1,0 +1,8 @@
+data/*.json
+data/*.npz
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+results/*.jsonl

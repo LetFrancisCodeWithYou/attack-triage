@@ -1,0 +1,6 @@
+{"EventID": 3, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS-FIN-0142", "Image": "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE", "DestinationIp": "52.97.146.2", "DestinationPort": 443, "DestinationHostname": "outlook.office365.com"}
+{"EventID": 4624, "Channel": "Security", "Computer": "WS-FIN-0142", "TargetUserName": "jsmith", "IpAddress": "10.20.4.17", "LogonType": "2"}
+{"EventID": 3, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS-FIN-0142", "Image": "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE", "DestinationIp": "52.97.146.2", "DestinationPort": 443, "DestinationHostname": "outlook.office365.com"}
+{"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS-FIN-0142", "Image": "C:\\Windows\\System32\\wevtutil.exe", "CommandLine": "wevtutil cl Security", "ParentImage": "C:\\Windows\\System32\\cmd.exe", "User": "CORP\\adm-jsmith"}
+{"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS-FIN-0142", "Image": "C:\\Windows\\System32\\wevtutil.exe", "CommandLine": "wevtutil cl System", "ParentImage": "C:\\Windows\\System32\\cmd.exe", "User": "CORP\\adm-jsmith"}
+{"EventID": 1102, "Channel": "Security", "Computer": "WS-FIN-0142", "SubjectUserName": "adm-jsmith"}

