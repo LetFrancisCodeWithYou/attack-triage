@@ -11,6 +11,11 @@ service:
 
 containerPort: 8000
 
+# /metrics serves Prometheus metrics (request counts by mode and status,
+# latency, findings per request, loaded model version).
+metrics:
+  scrapeAnnotations: true
+
 # LLM modes (llm, rag, agent) need an Anthropic API key. Create the secret yourself:
 #   kubectl create secret generic attack-triage-anthropic --from-literal=api-key=sk-ant-...
 # and set existingSecret to its name. Without it the service runs in bm25 (retrieval-only) mode
@@ -24,9 +29,9 @@ anthropic:
 resources:
   requests:
     cpu: 100m
-    memory: 512Mi
+    memory: 768Mi
   limits:
-    memory: 1Gi
+    memory: 1536Mi
 
 autoscaling:
   enabled: false

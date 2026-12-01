@@ -26,7 +26,7 @@ def _kb():
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    return TestClient(create_app(kb_loader=_kb))
+    return TestClient(create_app(kb_loader=_kb, classifier_loader=lambda: None))
 
 
 def test_health_and_ready(client):
@@ -55,10 +55,32 @@ def test_input_validation(client):
 
 def test_rag_and_agent_with_injected_backends(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    c = TestClient(create_app(kb_loader=_kb, llm_backend=FakeBackend, agent_backend=ScriptedAgentBackend))
+    c = TestClient(create_app(kb_loader=_kb, llm_backend=FakeBackend, agent_backend=ScriptedAgentBackend,
+                              classifier_loader=lambda: None))
     r = c.post("/triage", json={"text": "They ran PowerShell scripts.", "mode": "rag"}).json()
     assert "T1059.001" in [t["technique_id"] for t in r["report"]["techniques"]]
     assert c.post("/triage", json={"text": LSASS_LOG, "mode": "agent"}).status_code == 422  # needs logs=true
     r = c.post("/triage", json={"text": LSASS_LOG, "mode": "agent", "logs": True}).json()
     assert r["finished"] and r["trace"][0]["tool"] == "overview"
     assert r["report"]["techniques"][0]["technique_id"] == "T1003.001"
+
+
+def test_model_endpoints_and_metrics():
+    from attack_triage.classifier import TechniqueClassifier
+    kb = _kb()
+    clf = TechniqueClassifier.train(kb, params={"min_df": 1})
+    c = TestClient(create_app(kb_loader=lambda: kb, classifier_loader=lambda: clf))
+    assert c.get("/model").json()["version"] == clf.card.version
+    assert c.get("/readyz").json()["model_version"] == clf.card.version
+    r = c.post("/triage", json={"text": "They dumped LSASS memory with comsvcs MiniDump.", "mode": "ml"}).json()
+    assert r["report"]["techniques"][0]["technique_id"] == "T1003.001" and r["model_version"] == clf.card.version
+    c.post("/triage", json={"text": "x", "mode": "rag"})  # 503: no key
+    m = c.get("/metrics").text
+    assert 'triage_requests_total{mode="ml",status="200"} 1.0' in m
+    assert 'triage_requests_total{mode="rag",status="503"} 1.0' in m
+    assert f'triage_model_info{{version="{clf.card.version}"}} 1.0' in m
+
+
+def test_no_model_means_ml_mode_is_503_and_model_404(client):
+    assert client.get("/model").status_code == 404
+    assert client.post("/triage", json={"text": "x", "mode": "ml"}).status_code == 503

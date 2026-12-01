@@ -15,6 +15,12 @@ spec:
     metadata:
       labels:
         {{- include "attack-triage.selectorLabels" . | nindent 8 }}
+      {{- if .Values.metrics.scrapeAnnotations }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: {{ .Values.containerPort | quote }}
+      {{- end }}
     spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}

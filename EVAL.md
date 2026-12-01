@@ -48,12 +48,28 @@ python -m attack_triage eval --set logs --modes bm25 [--no-hints]
 4. **Where retrieval fails.** Misses concentrate on very generic techniques whose descriptions overlap with many others: Ingress Tool Transfer (T1105) and File and Directory Discovery (T1083) are the two most-missed. Recall by tactic is flat (0.81 to 1.00), so there is no blind spot by tactic.
 5. **Logs need translating before retrieval.** Normalised log lines share boilerplate ("Process created ... parent ... user") that matches hundreds of techniques equally badly. Stripping it and adding a short gloss for well-known tools (e.g. `wevtutil cl` becomes "clear windows event logs") raises Recall@25 from 0.64 to 0.93. Caveat: the hints and scenarios were written by the same person, so treat this as a smoke test.
 
+### 2b. Trained classifier vs BM25
+
+`python -m attack_triage train` (model parameters fixed in advance; trained only on train-split actors):
+
+| Split | Ranker | n | Top-5 F1 | Recall@5 | Recall@25 |
+|---|---|---|---|---|---|
+| dev | bm25 | 98 | 0.433 | 0.491 | 0.876 |
+| dev | ml | 98 | 0.577 | 0.654 | 0.917 |
+| dev | hybrid | 98 | 0.588 | 0.667 | 0.915 |
+| test | bm25 | 298 | 0.410 | 0.468 | 0.866 |
+| test | ml | 298 | 0.553 | 0.633 | 0.900 |
+| test | hybrid | 298 | 0.547 | 0.626 | 0.917 |
+
+Log set (n=14): `bm25` F1 0.408, `ml` F1 0.286. The classifier learned report prose and transfers poorly to normalised log lines, so log triage keeps BM25. Worth testing next: RAG with `--retriever hybrid`, since a higher recall@25 raises the ceiling of what the LLM can choose from.
+
 ## 3. LLM results
 
 > **To fill in:** run the commands below with an API key and paste the `results/<set>/summary.md` tables here. Expected cost with the default `claude-opus-5-5` at medium effort is roughly $0.05 per example for RAG; `--model claude-haiku-5-5` costs about 1/40th of that and makes a good second row.
 
 ```bash
 python -m attack_triage eval --set test --modes bm25,llm,rag --n 100
+python -m attack_triage eval --set test --modes rag --n 100 --retriever hybrid   # after `train`
 python -m attack_triage eval --set logs --modes bm25,llm,rag,agent
 ```
 

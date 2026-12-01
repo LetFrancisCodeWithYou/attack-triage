@@ -24,6 +24,10 @@ jobs:
         run: python -c "from attack_triage import attack_data; attack_data.download()"
       - name: Unit tests
         run: python -m pytest -q
+      - name: Train the classifier with an eval gate
+        run: |
+          python -m attack_triage train --min-f1 0.50 --min-recall25 0.90 | tee train.log
+          { echo "### Technique classifier"; grep '^|' train.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Agent loop smoke test (scripted backend, no API key needed)
         run: python -m attack_triage eval --set logs --modes agent --dry-run --quiet --out /tmp/agent-smoke
       - name: Retrieval-only eval (no API key needed)

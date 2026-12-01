@@ -12,7 +12,7 @@ terraform apply -var "allowed_cidr=$(curl -s https://checkip.amazonaws.com)/32"
 eval "$(terraform output -raw find_public_ip)"   # prints the IP
 curl http://<ip>:8000/readyz
 
-terraform destroy   # when finished: a running task costs about $0.03/hour
+terraform destroy   # when finished: a running task costs about $0.04/hour
 ```
 
 Prerequisites: an AWS account with credentials configured (`aws configure`), and the GHCR image set to public (GitHub > Packages > attack-triage > Package settings > Change visibility) or `-var image=...` pointing at an image AWS can pull.
