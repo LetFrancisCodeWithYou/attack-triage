@@ -2,8 +2,8 @@
 #
 # Deliberately small for a demo: no load balancer or NAT gateway (those cost
 # money even when idle). Access is limited to `allowed_cidr`. Run
-# `terraform destroy` when you are done; a single 0.5 vCPU / 1 GB task costs
-# roughly $0.03 an hour while running.
+# `terraform destroy` when you are done; a single 0.5 vCPU / 2 GB task costs
+# roughly $0.04 an hour while running.
 
 terraform {
   required_version = ">= 1.5"
@@ -119,7 +119,7 @@ resource "aws_ecs_task_definition" "app" {
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = "512"
-  memory                   = "1024"
+  memory                   = "2048"
   execution_role_arn       = aws_iam_role.execution.arn
 
   container_definitions = jsonencode([{

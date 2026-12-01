@@ -145,7 +145,7 @@ def summarise(records: list[Record], mode: str, backend: str, model: str = "") -
         exact_f1_ci95=tuple(round(x, 3) for x in bootstrap_f1(records)),
         recall_at_k=recall_at_k(records),
         hallucinated_id_rate=round(sum(r.hallucinated for r in ok) / n_pred, 3) if n_pred else 0.0,
-        ungrounded_evidence_rate=round(sum(r.ungrounded for r in ok) / n_pred, 3) if n_pred and mode != "bm25" else 0.0,
+        ungrounded_evidence_rate=round(sum(r.ungrounded for r in ok) / n_pred, 3) if n_pred and mode not in ("bm25", "ml") else 0.0,
         errors=len(records) - len(ok),
         mean_latency_s=round(statistics.mean(r.latency_s for r in ok), 3) if ok else 0.0,
         mean_input_tokens=round(statistics.mean(r.input_tokens for r in ok), 1) if ok else 0.0,

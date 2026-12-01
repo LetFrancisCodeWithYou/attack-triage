@@ -5,6 +5,10 @@ Three modes, so the value of each component can be measured separately:
 * ``bm25``  - retrieval only, no LLM. Top-n retrieved techniques are the answer.
 * ``llm``   - LLM only, answering from its own ATT&CK knowledge.
 * ``rag``   - LLM given retrieved candidate techniques as grounding context.
+* ``ml``    - the trained classifier only, no LLM (see ``classifier.py``).
+
+``retriever`` picks how candidates are ranked: ``bm25`` (default) or
+``hybrid`` (BM25 fused with the trained classifier; needs a trained model).
 """
 
 from __future__ import annotations
@@ -56,12 +60,17 @@ def _norm(s: str) -> str:
 class Triage:
     def __init__(self, kb: AttackKB, backend: Backend | None = None, mode: str = "rag",
                  k: int = 25, bm25_top_n: int = 5, fuse: bool = True, expand: bool = True,
-                 memory_cap: int = 30, log_mode: bool = False):
-        if mode not in {"bm25", "llm", "rag"}:
+                 memory_cap: int = 30, log_mode: bool = False, retriever: str = "bm25",
+                 classifier=None):
+        if mode not in {"bm25", "llm", "rag", "ml"}:
             raise ValueError(f"unknown mode {mode}")
-        if mode != "bm25" and backend is None:
+        if mode in {"llm", "rag"} and backend is None:
             raise ValueError(f"mode {mode} needs an LLM backend")
+        if (mode == "ml" or retriever == "hybrid") and classifier is None:
+            raise ValueError("mode 'ml' and the hybrid retriever need a trained classifier "
+                             "(python -m attack_triage train)")
         self.kb, self.backend, self.mode = kb, backend, mode
+        self.retriever, self.classifier = retriever, classifier
         self.k, self.bm25_top_n, self.fuse = k, bm25_top_n, fuse
         self.log_mode = log_mode
         techniques = list(kb.techniques.values())
@@ -75,7 +84,14 @@ class Triage:
         if self.log_mode:
             from .logs import retrieval_query
             rewrite = retrieval_query
-        return self.index.search_report(text, k=k or self.k, fuse=self.fuse, rewrite=rewrite)
+        k = k or self.k
+        bm25 = self.index.search_report(text, k=k, fuse=self.fuse, rewrite=rewrite)
+        if self.mode != "ml" and self.retriever == "bm25":
+            return bm25
+        from .classifier import hybrid_rank
+        clf = [tid for tid, _ in self.classifier.rank(text, k=max(k, len(bm25)), rewrite=rewrite)]
+        ranked = clf if self.mode == "ml" else hybrid_rank([t.id for t, _ in bm25], clf, k=max(k, len(bm25)))
+        return [(self.kb.techniques[tid], 0.0) for tid in ranked if tid in self.kb.techniques]
 
     def build_prompt(self, text: str, candidates) -> str:
         parts = []
@@ -93,17 +109,18 @@ class Triage:
 
     def run(self, text: str) -> TriageOutput:
         t0 = time.perf_counter()
-        candidates = self.retrieve(text) if self.mode in {"rag", "bm25"} else []
+        candidates = self.retrieve(text) if self.mode in {"rag", "bm25", "ml"} else []
         cand_ids = [t.id for t, _ in candidates]
 
-        if self.mode == "bm25":
+        if self.mode in {"bm25", "ml"}:
             findings = [
                 TechniqueFinding(technique_id=t.id, technique_name=t.name,
                                  tactic=(t.tactics[0] if t.tactics else ""),
                                  confidence="low", evidence="")
                 for t, _ in candidates[: self.bm25_top_n]
             ]
-            report = TriageReport(summary="BM25 retrieval baseline (no LLM).", severity="medium",
+            label = "BM25 retrieval" if self.mode == "bm25" else "Trained classifier"
+            report = TriageReport(summary=f"{label} baseline (no LLM).", severity="medium",
                                   techniques=findings, recommended_actions=[])
             return TriageOutput(report, cand_ids, time.perf_counter() - t0)
 

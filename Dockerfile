@@ -25,6 +25,10 @@ COPY tests/ tests/
 # and every run uses the same ATT&CK release.
 RUN python -c "from attack_triage import attack_data; attack_data.download()"
 
+# Train the technique classifier into the image and gate the build on its
+# held-out test metrics: a model that regresses never ships.
+RUN python -m attack_triage train --min-f1 0.50 --min-recall25 0.90
+
 # Run as an unprivileged user.
 RUN useradd --create-home --uid 10001 triage && mkdir -p /app/results && chown -R triage /app/results
 USER triage

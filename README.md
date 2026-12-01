@@ -41,8 +41,29 @@ SOC analysts spend a lot of time turning reports and alerts into a common langua
 | Log ingest | `attack_triage/logs.py` | Normalises Sysmon / Windows Security JSON and syslog/auth.log; aggregates brute force, password spraying and mass file writes; rewrites log lines into ATT&CK vocabulary for retrieval |
 | LLM call | `attack_triage/llm.py` | Anthropic SDK, `output_config.format` JSON schema (output always parses), refusal fallback enabled |
 | Pipeline | `attack_triage/pipeline.py` | Three modes: `bm25` (no LLM), `llm` (no retrieval), `rag`; prompt treats input as untrusted data (prompt-injection hardening) |
+| Trained classifier | `attack_triage/classifier.py` | scikit-learn TF-IDF + linear SVM trained on 10.8k labelled procedure sentences; `ml` mode and `--retriever hybrid` (see below) |
 | Agent | `attack_triage/agent.py` | Claude investigates raw logs with tools in a bounded loop; findings must cite log line numbers (see below) |
 | Eval | `attack_triage/evaluate.py`, `dataset.py` | Exact and parent-level P/R/F1, bootstrap 95% CIs, recall@k, hallucinated-ID rate, ungrounded-evidence rate, latency, cost |
+
+## Trained classifier
+
+BM25 only matches the words in MITRE's technique descriptions. Analysts describe the same behaviour in many other ways, and ATT&CK ships ~10k labelled procedure sentences from *train*-split actors that show exactly those phrasings, so a supervised model can learn them.
+
+* **Model:** word (1-2 gram) and character (3-5 gram) TF-IDF features into a linear SVM, one class per technique (706). Trained on 10,765 examples (train-actor procedure sentences plus each technique's own description) in about 30 seconds on a laptop CPU.
+* **No leakage:** dev and test actors are never seen in training; the eval sets are built only from them. Parameters were fixed before looking at test results.
+* **Inference:** each sentence of a report is scored and rankings are fused (RRF), exactly like BM25 retrieval, so the two are directly comparable and can be combined (`hybrid`).
+* **Versioning:** `python -m attack_triage train` writes the model plus a `model_card.json` (content hash of data + parameters + sklearn version, training time, dev/test metrics). The API serves it at `GET /model`.
+* **Eval gate:** CI and the Docker build both retrain and fail if test top-5 F1 < 0.50 or hybrid recall@25 < 0.90, so a regressed model never ships.
+
+Results on the held-out test set (298 reports), no LLM involved:
+
+| Ranker | Top-5 F1 | Recall@5 | Recall@25 |
+|---|---|---|---|
+| BM25 | 0.410 | 0.468 | 0.866 |
+| Trained classifier (`ml`) | **0.553** | **0.633** | 0.900 |
+| Hybrid (BM25 + classifier, RRF) | 0.547 | 0.626 | **0.917** |
+
+The classifier beats BM25 by 14 F1 points on reports, and the hybrid lifts recall@25, the ceiling for what RAG can find, from 0.87 to 0.92. On the 14 hand-written **log** scenarios the classifier does worse than BM25 (F1 0.29 vs 0.41): it learned from prose, not log lines. So log triage keeps BM25 and the API uses the hybrid retriever for reports only.
 
 ## Agent mode
 
@@ -90,7 +111,8 @@ python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\
 pip install -r requirements.txt
 
 python -m attack_triage setup        # downloads ATT&CK (~50 MB) and builds eval/dev.jsonl, eval/test.jsonl
-python -m pytest -q                  # 12 unit tests, no API key needed
+python -m pytest -q                  # unit tests, no API key needed
+python -m attack_triage train        # train + evaluate the classifier (~1 min), writes models/
 
 # No API key needed:
 python -m attack_triage triage examples/sample_report.txt --mode bm25
@@ -132,7 +154,7 @@ docker compose run --rm triage eval --set logs --modes bm25,llm,rag
 
 ## Run as a service (API, Kubernetes, AWS)
 
-`python -m attack_triage serve` starts a FastAPI service: `GET /healthz`, `GET /readyz`, and `POST /triage` with `{"text": ..., "logs": false, "mode": "bm25|llm|rag|agent"}`. Retrieval-only `bm25` needs no API key; LLM modes return a clear 503 until `ANTHROPIC_API_KEY` is set.
+`python -m attack_triage serve` starts a FastAPI service: `GET /healthz`, `GET /readyz`, `GET /model` (model card), `GET /metrics` (Prometheus: requests by mode and status, latency, findings per request, model version), and `POST /triage` with `{"text": ..., "logs": false, "mode": "bm25|ml|llm|rag|agent"}`. Retrieval-only `bm25` needs no API key; LLM modes return a clear 503 until `ANTHROPIC_API_KEY` is set.
 
 ```bash
 docker run --rm -p 8000:8000 ghcr.io/letfranciscodewithyou/attack-triage serve

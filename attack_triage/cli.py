@@ -4,6 +4,7 @@
   python -m attack_triage triage examples/report.txt # triage a threat report
   python -m attack_triage triage --logs examples/logs/08_lsass_dump_comsvcs.log
   python -m attack_triage eval --set test --modes bm25,llm,rag --n 100
+  python -m attack_triage train                      # train + evaluate the technique classifier
 """
 
 from __future__ import annotations
@@ -26,11 +27,60 @@ LOG_DIR = ROOT / "examples" / "logs"
 
 
 def _backend(args):
-    if args.mode == "bm25":
+    if args.mode in ("bm25", "ml"):
         return None
     if args.dry_run:
         return FakeBackend()
     return AnthropicBackend(model=args.model, effort=args.effort)
+
+
+def _classifier(args):
+    """Load the trained model when the mode or retriever needs it."""
+    if args.mode != "ml" and getattr(args, "retriever", "bm25") != "hybrid":
+        return None
+    from .classifier import TechniqueClassifier
+    if not TechniqueClassifier.available():
+        sys.exit("no trained model: run `python -m attack_triage train` first")
+    return TechniqueClassifier.load()
+
+
+def cmd_train(args) -> None:
+    from .classifier import DEFAULT_DIR, TechniqueClassifier
+    from .evaluate import summarise
+
+    kb = attack_data.load()
+    print("training technique classifier on train-split procedures ...", flush=True)
+    clf = TechniqueClassifier.train(kb)
+    print(f"model {clf.card.version}: {clf.card.n_train} examples, {clf.card.n_classes} classes, "
+          f"{clf.card.train_seconds}s")
+    metrics, rows = {}, []
+    for split in ("dev", "test"):
+        path = EVAL_DIR / f"{split}.jsonl"
+        if not path.exists():
+            continue
+        examples = dataset.load_jsonl(path)
+        for mode, kw in (("bm25", {}), ("ml", {}), ("hybrid", {"retriever": "hybrid"})):
+            tri = Triage(kb, mode="bm25" if mode == "hybrid" else mode, classifier=clf, **kw)
+            summ = run_eval(tri, examples, verbose=False)
+            metrics[f"{split}/{mode}"] = {"top5_f1": summ.exact["f1"], "top5_f1_ci95": summ.exact_f1_ci95,
+                                          **{f"recall{k}": v for k, v in summ.recall_at_k.items()
+                                             if "parent" not in k}}
+            m = metrics[f"{split}/{mode}"]
+            rows.append(f"| {split} | {mode} | {len(examples)} | {m['top5_f1']:.3f} | "
+                        f"{m.get('recall@5', 0):.3f} | {m.get('recall@25', 0):.3f} |")
+    clf.card.metrics = metrics
+    out = clf.save(Path(args.out) if args.out else DEFAULT_DIR)
+    table = "| Split | Ranker | n | Top-5 F1 | Recall@5 | Recall@25 |\n|---|---|---|---|---|---|\n" + "\n".join(rows)
+    print("\n" + table + f"\n\nSaved {out} (+ model_card.json)")
+
+    failures = []
+    test_ml, test_h = metrics.get("test/ml"), metrics.get("test/hybrid")
+    if args.min_f1 and test_ml and test_ml["top5_f1"] < args.min_f1:
+        failures.append(f"test top-5 F1 {test_ml['top5_f1']} < {args.min_f1}")
+    if args.min_recall25 and test_h and test_h.get("recall@25", 0) < args.min_recall25:
+        failures.append(f"test hybrid recall@25 {test_h.get('recall@25')} < {args.min_recall25}")
+    if failures:
+        sys.exit("eval gate failed: " + "; ".join(failures))
 
 
 def cmd_setup(args) -> None:
@@ -84,7 +134,8 @@ def cmd_triage(args) -> None:
         text = raw
     else:
         text = summarise_logs(raw) if args.logs else raw
-        triage = Triage(kb, backend=_backend(args), mode=args.mode, k=args.k, log_mode=args.logs)
+        triage = Triage(kb, backend=_backend(args), mode=args.mode, k=args.k, log_mode=args.logs,
+                        retriever=args.retriever, classifier=_classifier(args))
         out = triage.run(text)
     if args.json:
         print(out.report.model_dump_json(indent=2))
@@ -99,7 +150,7 @@ def cmd_triage(args) -> None:
             flags.append("UNKNOWN ID")
         if f.remapped_from:
             flags.append(f"remapped from {f.remapped_from}")
-        if not f.grounded and args.mode != "bm25":
+        if not f.grounded and args.mode not in ("bm25", "ml"):
             flags.append("evidence not found in input")
         flag = f"  [{'; '.join(flags)}]" if flags else ""
         print(f"  {f.technique_id:<10} {f.technique_name}  ({f.tactic}, {f.confidence}){flag}")
@@ -131,7 +182,7 @@ def cmd_eval(args) -> None:
         raw_examples = raw_examples[: args.n] if args.n else raw_examples
     kb = attack_data.load()
     suffix = ("-nofuse" if args.no_fuse else "") + ("-noexpand" if args.no_expand else "") + \
-        ("-nohints" if args.no_hints else "")
+        ("-nohints" if args.no_hints else "") + ("-hybrid" if args.retriever == "hybrid" else "")
     out_dir = Path(args.out) / f"{args.set}{suffix}"
     summaries = []
     for mode in modes:
@@ -141,10 +192,11 @@ def cmd_eval(args) -> None:
             summaries.append(run_eval(_agent(args, kb), raw_examples, out_dir=out_dir, model=args.model,
                                       verbose=not args.quiet))
             continue
-        backend = None if mode == "bm25" else (FakeBackend() if args.dry_run else
-                                               AnthropicBackend(model=args.model, effort=args.effort))
+        backend = None if mode in ("bm25", "ml") else (FakeBackend() if args.dry_run else
+                                                       AnthropicBackend(model=args.model, effort=args.effort))
         triage = Triage(kb, backend=backend, mode=mode, k=args.k, fuse=not args.no_fuse,
-                        expand=not args.no_expand, log_mode=args.set == "logs" and not args.no_hints)
+                        expand=not args.no_expand, log_mode=args.set == "logs" and not args.no_hints,
+                        retriever=args.retriever, classifier=_classifier(args))
         print(f"== {mode} on {len(examples)} {args.set} examples ==")
         summaries.append(run_eval(triage, examples, out_dir=out_dir, model=args.model,
                                   verbose=not args.quiet))
@@ -176,12 +228,14 @@ def main(argv=None) -> None:
         sp.add_argument("--k", type=int, default=25, help="candidates retrieved for RAG")
         sp.add_argument("--dry-run", action="store_true", help="use a fake LLM (no API key needed)")
         sp.add_argument("--max-steps", type=int, default=12, help="agent mode: model turns allowed")
+        sp.add_argument("--retriever", default="bm25", choices=["bm25", "hybrid"],
+                        help="hybrid: fuse BM25 with the trained classifier (needs `train`)")
 
     t = sub.add_parser("triage", help="triage a report or log file")
     t.add_argument("file", help="path, or - for stdin")
     t.add_argument("--logs", action="store_true", help="input is raw logs (Sysmon/Windows JSON, auth.log)")
-    t.add_argument("--mode", default="rag", choices=["bm25", "llm", "rag", "agent"],
-                   help="agent: Claude investigates the logs with tools (needs --logs)")
+    t.add_argument("--mode", default="rag", choices=["bm25", "ml", "llm", "rag", "agent"],
+                   help="ml: trained classifier only; agent: Claude investigates the logs with tools (needs --logs)")
     t.add_argument("--json", action="store_true", help="print the raw structured output")
     common(t)
     t.set_defaults(func=cmd_triage)
@@ -197,6 +251,12 @@ def main(argv=None) -> None:
     e.add_argument("--quiet", action="store_true")
     common(e)
     e.set_defaults(func=cmd_eval)
+
+    tr = sub.add_parser("train", help="train the technique classifier, evaluate it and save it")
+    tr.add_argument("--out", default="", help="model directory (default: models/)")
+    tr.add_argument("--min-f1", type=float, default=0.0, help="eval gate: minimum test top-5 F1")
+    tr.add_argument("--min-recall25", type=float, default=0.0, help="eval gate: minimum test hybrid recall@25")
+    tr.set_defaults(func=cmd_train)
 
     v = sub.add_parser("serve", help="run the HTTP API (FastAPI)")
     v.add_argument("--host", default="0.0.0.0")
